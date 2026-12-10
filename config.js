@@ -1,3 +1,3 @@
-// Fill these in from Supabase: Project Settings > API. Both are safe to ship to the browser.
-export const SUPABASE_URL = "https://YOUR-PROJECT.supabase.co";
-export const SUPABASE_ANON_KEY = "YOUR-ANON-OR-PUBLISHABLE-KEY";
+// Supabase project URL and publishable key. Both are safe to ship to the browser.
+export const SUPABASE_URL = "https://yvsikxzypftdmlfxsgok.supabase.co";
+export const SUPABASE_ANON_KEY = "sb_publishable_HskN6AWmsPVVpH-mAmjtFA_oVEEnRS1";
