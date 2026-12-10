@@ -44,6 +44,14 @@ export async function listCourseWork(courseId) {
   return j.courseWork || [];
 }
 
+// Number of turned-in (or returned) submissions for one assignment.
+export async function turnedInCount(courseId, workId) {
+  try {
+    const j = await (await api(`${C}/courses/${courseId}/courseWork/${workId}/studentSubmissions?states=TURNED_IN&states=RETURNED&pageSize=100`)).json();
+    return (j.studentSubmissions || []).length;
+  } catch { return 0; }
+}
+
 // Returns [{student_name, body}] for every turned-in submission with a Google Doc attached.
 export async function importSubmissions(courseId, workId) {
   const [subs, roster] = await Promise.all([

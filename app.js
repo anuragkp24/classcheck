@@ -137,11 +137,13 @@ async function importClassroom() {
     pick.innerHTML = `<p class="muted">Pick a class</p><div class="cards">${courses.map((c, i) => `<button class="pcard" data-c="${i}"><b>${esc(c.name)}</b><span class="muted">${esc(c.section || "")}</span></button>`).join("")}</div>`;
     pick.querySelectorAll("[data-c]").forEach((b) => (b.onclick = async () => {
       const c = courses[b.dataset.c];
-      pick.innerHTML = `<p><span class="spin"></span> Loading assignments in ${esc(c.name)}…</p>`;
+      pick.innerHTML = `<p><span class="spin"></span> Loading assignments and turned-in counts in ${esc(c.name)}…</p>`;
       try {
-        const work = await GC.listCourseWork(c.id);
+        const all = await GC.listCourseWork(c.id);
+        const counts = await Promise.all(all.map((w) => GC.turnedInCount(c.id, w.id)));
+        const work = all.map((w, i) => ({ ...w, n: counts[i] })).sort((a, b) => b.n - a.n);
         if (!work.length) return (pick.innerHTML = `<p class="muted">${esc(c.name)} has no assignments.</p>`);
-        pick.innerHTML = `<p class="muted">${esc(c.name)} · pick an assignment</p><div class="cards">${work.map((w, i) => `<button class="pcard" data-w="${i}"><b>${esc(w.title)}</b><span class="muted">${w.dueDate ? `Due ${w.dueDate.month}/${w.dueDate.day}` : (w.workType || "").replace("_", " ").toLowerCase()}</span></button>`).join("")}</div>`;
+        pick.innerHTML = `<p class="muted">${esc(c.name)} · pick an assignment</p><div class="cards">${work.map((w, i) => `<button class="pcard" data-w="${i}"><b>${esc(w.title)}</b><span class="tag ${w.n ? "t-hum" : "t-none"}" style="align-self:flex-start">${w.n} turned in</span><span class="muted">${w.dueDate ? `Due ${w.dueDate.month}/${w.dueDate.day}` : ""}</span></button>`).join("")}</div>`;
         pick.querySelectorAll("[data-w]").forEach((wb) => (wb.onclick = async () => {
           const w = work[wb.dataset.w];
           pick.innerHTML = `<p><span class="spin"></span> Reading turned-in Docs for ${esc(w.title)}…</p>`;
