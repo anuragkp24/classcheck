@@ -1,0 +1,3 @@
+[functions.check-ai]
+# The browser calls this with the project's publishable key, which is not a JWT.
+verify_jwt = false

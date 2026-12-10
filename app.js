@@ -1,0 +1,207 @@
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
+import { SAMPLE_TURN_INS } from "./seed.js";
+
+const db = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+const app = document.getElementById("app");
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const words = (t) => (t.trim().match(/\S+/g) || []).length;
+const pct = (x) => (x == null ? "" : Math.round(x * 100) + "%");
+const bucket = (s) => s.ai_share == null ? "none" : (s.prediction === "AI" || s.ai_share >= 0.6) ? "ai" : (s.prediction === "Mixed" || s.ai_share >= 0.15) ? "mix" : "hum";
+const label = { ai: "Likely AI", mix: "Mixed", hum: "Human", none: "Not checked" };
+function toast(m) { const t = document.getElementById("toast"); t.textContent = m; t.style.display = "block"; clearTimeout(toast.t); toast.t = setTimeout(() => (t.style.display = "none"), 2400); }
+
+let state = { assignment: null, subs: [], selected: null, selWin: null, channel: null };
+
+// ---------- Routing ----------
+async function route() {
+  const [, kind, id, sub] = location.hash.split("/");
+  if (state.channel) { db.removeChannel(state.channel); state.channel = null; }
+  if (kind === "a" && id) return showAssignment(id, sub);
+  return showHome();
+}
+window.addEventListener("hashchange", route);
+
+// ---------- Slice 1: create an assignment ----------
+async function showHome() {
+  const { data: list, error } = await db.from("assignments").select("id,title,due_date,points,created_at").order("created_at", { ascending: false });
+  if (error) return fatal(error);
+  app.innerHTML = `
+    <h1>Assignments</h1><p class="muted">English 10 · Period 3</p>
+    <div class="card">
+      <h2>Create an assignment</h2>
+      <form id="create">
+        <label for="t">Title</label><input id="t" required placeholder="Describe a place that shaped you">
+        <label for="i">Instructions</label><textarea id="i" placeholder="300 to 500 words. Use specific details. Write it yourself; AI tools are not allowed for drafting."></textarea>
+        <div class="row"><div><label for="p">Points</label><input id="p" type="number" value="100" min="1"></div><div><label for="d">Due</label><input id="d" type="date"></div></div>
+        <div style="margin-top:14px"><button class="primary">Create and assign</button></div>
+      </form>
+    </div>
+    <div class="card list"><h2>Your assignments</h2>
+      ${list.length ? list.map((a) => `<a class="item" href="#/a/${a.id}"><span>${esc(a.title)}</span><span class="muted">${a.due_date ? "Due " + esc(a.due_date) : ""}</span></a>`).join("") : `<p class="muted">None yet. Create one above.</p>`}
+    </div>`;
+  document.getElementById("create").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const row = { title: val("t"), instructions: val("i"), points: Number(val("p")) || 100, due_date: val("d") || null };
+    const { data, error } = await db.from("assignments").insert(row).select().single();
+    if (error) return toast(error.message);
+    location.hash = `#/a/${data.id}`;
+  });
+}
+const val = (id) => document.getElementById(id).value.trim();
+
+// ---------- Slices 2 + 3: submissions and Pangram check ----------
+async function showAssignment(id, subId) {
+  const [{ data: a, error: e1 }, { data: subs, error: e2 }] = await Promise.all([
+    db.from("assignments").select("*").eq("id", id).single(),
+    db.from("submissions").select("*").eq("assignment_id", id),
+  ]);
+  if (e1 || e2) return fatal(e1 || e2);
+  state.assignment = a; state.subs = subs; state.selected = subId || null; state.selWin = null;
+  state.channel = db.channel("subs-" + id)
+    .on("postgres_changes", { event: "*", schema: "public", table: "submissions", filter: `assignment_id=eq.${id}` }, (p) => {
+      if (p.eventType === "DELETE") state.subs = state.subs.filter((s) => s.id !== p.old.id);
+      else { const i = state.subs.findIndex((s) => s.id === p.new.id); i >= 0 ? (state.subs[i] = p.new) : state.subs.push(p.new); }
+      document.getElementById("rt").textContent = "Realtime ● live";
+      render();
+    })
+    .subscribe((status) => { if (status === "SUBSCRIBED") document.getElementById("rt").textContent = "Realtime ● live"; });
+  render();
+}
+
+function render() { state.selected ? renderGrade() : renderList(); }
+
+function renderList() {
+  const a = state.assignment;
+  const subs = state.subs.slice().sort((x, y) => (y.ai_share ?? -1) - (x.ai_share ?? -1) || x.student_name.localeCompare(y.student_name));
+  const n = (b) => subs.filter((s) => bucket(s) === b).length;
+  const total = subs.length || 1;
+  const unchecked = subs.filter((s) => ["turned_in", "check_failed"].includes(s.status)).length;
+  const checking = subs.some((s) => s.status === "checking");
+  app.innerHTML = `
+    <p><a href="#/">← Assignments</a></p>
+    <h1>${esc(a.title)}</h1>
+    <p class="muted">${a.points} points${a.due_date ? " · Due " + esc(a.due_date) : ""}</p>
+    ${a.instructions ? `<div class="card">${esc(a.instructions)}</div>` : ""}
+    <div class="card">
+      <div class="row" style="justify-content:space-between">
+        <h2 style="margin:0">Student work · ${subs.length} turned in</h2>
+        <div style="flex:0 0 auto; display:flex; gap:8px">
+          <button id="seed">Simulate turn-ins</button>
+          <button class="primary" id="check" ${!unchecked || checking ? "disabled" : ""}>${checking ? '<span class="spin"></span> Checking…' : `Check ${unchecked} with Pangram`}</button>
+        </div>
+      </div>
+      ${subs.length ? `<div class="bar"><i class="" style="width:${n("ai") / total * 100}%;background:#e2574c"></i><i style="width:${n("mix") / total * 100}%;background:#f0a43a"></i><i style="width:${n("hum") / total * 100}%;background:#3bab7c"></i></div>
+      <p class="muted">${n("ai")} likely AI · ${n("mix")} mixed · ${n("hum")} human · ${n("none")} not checked</p>` : ""}
+      <table><thead><tr><th>Student</th><th>Words</th><th>AI check</th><th class="num">AI share</th><th>Grade</th><th></th></tr></thead><tbody>
+      ${subs.map((s) => `<tr class="click" data-id="${s.id}">
+          <td><b>${esc(s.student_name)}</b>${s.flagged_for_talk ? ' <span class="tag t-ai">Talk to student</span>' : ""}</td>
+          <td>${s.word_count}</td>
+          <td>${s.status === "checking" ? '<span class="spin"></span> Checking' : s.status === "check_failed" ? `<span class="err">${esc(s.check_error || "Failed")}</span>` : `<span class="tag t-${bucket(s)}">${label[bucket(s)]}</span>`}</td>
+          <td class="num"><b>${pct(s.ai_share)}</b></td>
+          <td>${s.grade != null ? `${s.grade}/${a.points}` : '<span class="muted">—</span>'}</td>
+          <td class="muted">${s.status === "returned" ? "Returned" : ""}</td></tr>`).join("") || `<tr><td colspan="6" class="muted">No work turned in yet. Click "Simulate turn-ins" to add sample essays.</td></tr>`}
+      </tbody></table>
+      <div class="note">Pangram's result is a signal to start a conversation, not proof. Sample essays: human ones are public-domain excerpts, AI ones were written by Claude.</div>
+    </div>`;
+  document.getElementById("seed").onclick = seed;
+  document.getElementById("check").onclick = checkAll;
+  app.querySelectorAll("tr.click").forEach((tr) => (tr.onclick = () => (location.hash = `#/a/${a.id}/${tr.dataset.id}`)));
+}
+
+async function seed() {
+  const rows = SAMPLE_TURN_INS.map((s) => ({ assignment_id: state.assignment.id, student_name: s.student_name, body: s.body, word_count: words(s.body) }));
+  const { data, error } = await db.from("submissions").insert(rows).select();
+  if (error) return toast(error.message);
+  for (const r of data) if (!state.subs.find((s) => s.id === r.id)) state.subs.push(r);
+  render(); toast(`${data.length} essays turned in`);
+}
+
+async function checkOne(s) {
+  s.status = "checking"; render();
+  const { data, error } = await db.functions.invoke("check-ai", { body: { submission_id: s.id } });
+  if (error || data?.error) {
+    let msg = data?.error || error.message;
+    try { msg = (await error.context.json()).error || msg; } catch {}
+    s.status = "check_failed"; s.check_error = msg;
+  } else Object.assign(s, data.submission);
+  render();
+}
+
+async function checkAll() {
+  const todo = state.subs.filter((s) => ["turned_in", "check_failed"].includes(s.status));
+  let i = 0;
+  await Promise.all([0, 1, 2].map(async () => { while (i < todo.length) await checkOne(todo[i++]); }));
+  toast("Pangram check finished");
+}
+
+// ---------- Slice 4: grade one student ----------
+function segments(text, windows) {
+  const ws = (windows || []).filter((w) => w.end_index > w.start_index).sort((a, b) => a.start_index - b.start_index);
+  const out = []; let pos = 0;
+  for (const w of ws) {
+    const st = Math.max(w.start_index, pos), en = Math.min(w.end_index, text.length);
+    if (en <= st) continue;
+    if (st > pos) out.push({ t: text.slice(pos, st) });
+    out.push({ t: text.slice(st, en), w }); pos = en;
+  }
+  if (pos < text.length) out.push({ t: text.slice(pos) });
+  return out;
+}
+const winKind = (w) => { const l = String(w?.label || "").toLowerCase(); return l.includes("assist") ? "mix" : l.includes("ai") ? "ai" : "hum"; };
+
+function renderGrade() {
+  const a = state.assignment, s = state.subs.find((x) => x.id === state.selected);
+  if (!s) { state.selected = null; return renderList(); }
+  const r = s.pangram;
+  const text = r?.text || s.body;
+  const segs = r ? segments(text, r.windows) : [{ t: text }];
+  const flagged = r ? (r.windows || []).filter((w) => winKind(w) !== "hum").length : 0;
+  const sel = state.selWin != null ? segs[state.selWin]?.w : null;
+  app.innerHTML = `
+    <p><a href="#/a/${a.id}">← ${esc(a.title)}</a></p>
+    <h1>${esc(s.student_name)}</h1>
+    <p class="muted">${s.word_count} words${r ? ` · Pangram ${esc(r.version || "")}: <span class="tag t-${bucket(s)}">${label[bucket(s)]} · ${pct(s.ai_share)}</span> · ${flagged} flagged passages` : " · not checked yet"}</p>
+    <div class="grid">
+      <div class="card">
+        ${r ? (sel ? `<div class="why"><b>${esc(sel.label)}</b> · ${esc(sel.confidence || "")} confidence${sel.ai_assistance_score != null ? ` · score ${Math.round(sel.ai_assistance_score * 100)}%` : ""}</div>` : `<p class="muted">Highlighted passages are where Pangram sees AI. Click one for details.</p>`) : `<button class="primary" id="one">Check with Pangram</button>`}
+        <div class="essay">${segs.map((g, i) => g.w && winKind(g.w) !== "hum" ? `<mark class="${winKind(g.w)} ${state.selWin === i ? "sel" : ""}" data-w="${i}">${esc(g.t)}</mark>` : esc(g.t)).join("")}</div>
+      </div>
+      <div class="card">
+        <h2>Grade</h2>
+        <label for="g">Score (out of ${a.points})</label><input id="g" type="number" min="0" max="${a.points}" value="${s.grade ?? ""}">
+        <label for="f">Feedback to student</label><textarea id="f" style="min-height:140px">${esc(s.feedback || "")}</textarea>
+        <label style="display:flex;gap:8px;align-items:center;font-weight:600"><input id="talk" type="checkbox" style="width:auto" ${s.flagged_for_talk ? "checked" : ""}> Talk to this student about AI use</label>
+        ${r && flagged ? `<button id="draft" style="margin-top:10px">Draft a conversation note</button>` : ""}
+        <div style="margin-top:14px; display:flex; gap:8px"><button class="primary" id="ret">Save and return</button><button id="save">Save draft</button></div>
+        ${s.status === "returned" ? `<p class="muted">Returned ${esc(new Date(s.returned_at).toLocaleString())}</p>` : ""}
+        <div class="note">A Pangram result is evidence, not proof. Talk with the student before deciding anything.</div>
+      </div>
+    </div>`;
+  app.querySelectorAll("mark").forEach((m) => (m.onclick = () => { state.selWin = Number(m.dataset.w); renderGrade(); }));
+  const one = document.getElementById("one"); if (one) one.onclick = () => checkOne(s);
+  const draft = document.getElementById("draft");
+  if (draft) draft.onclick = () => {
+    document.getElementById("f").value = (document.getElementById("f").value + `\n\nI'd like to talk with you about this essay. A few passages read differently from the rest of your writing, and I want to hear how you wrote them. Can we meet before class this week?`).trim();
+    document.getElementById("talk").checked = true;
+  };
+  const save = async (ret) => {
+    const g = document.getElementById("g").value;
+    const patch = { grade: g === "" ? null : Number(g), feedback: document.getElementById("f").value, flagged_for_talk: document.getElementById("talk").checked };
+    if (ret) Object.assign(patch, { status: "returned", returned_at: new Date().toISOString() });
+    const { data, error } = await db.from("submissions").update(patch).eq("id", s.id).select().single();
+    if (error) return toast(error.message);
+    Object.assign(s, data); toast(ret ? "Returned to student" : "Saved");
+    if (ret) location.hash = `#/a/${a.id}`; else renderGrade();
+  };
+  document.getElementById("save").onclick = () => save(false);
+  document.getElementById("ret").onclick = () => save(true);
+}
+
+function fatal(err) {
+  const notSetUp = SUPABASE_URL.includes("YOUR-PROJECT");
+  app.innerHTML = `<div class="card"><h2>${notSetUp ? "Connect Supabase first" : "Something went wrong"}</h2>
+    <p>${notSetUp ? "Put your project URL and anon key in <code>config.js</code>, and run the SQL in <code>supabase/migrations</code>." : esc(err.message)}</p></div>`;
+}
+
+route();
