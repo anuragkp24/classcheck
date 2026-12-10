@@ -1,5 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
+import { SUPABASE_URL, SUPABASE_ANON_KEY, GOOGLE_CLIENT_ID } from "./config.js";
+import * as GC from "./classroom.js";
 import { SAMPLE_TURN_INS } from "./seed.js";
 
 const db = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -87,6 +88,7 @@ function renderList() {
       <div class="row" style="justify-content:space-between">
         <h2 style="margin:0">Student work · ${subs.length} turned in</h2>
         <div style="flex:0 0 auto; display:flex; gap:8px">
+          ${GOOGLE_CLIENT_ID ? '<button id="gc">Import from Google Classroom</button>' : ""}
           <button id="seed">Simulate turn-ins</button>
           <button class="primary" id="check" ${!unchecked || checking ? "disabled" : ""}>${checking ? '<span class="spin"></span> Checking…' : `Check ${unchecked} with Pangram`}</button>
         </div>
@@ -105,6 +107,7 @@ function renderList() {
       <div class="note">Pangram's result is a signal to start a conversation, not proof. Sample essays: human ones are public-domain excerpts, AI ones were written by Claude.</div>
     </div>`;
   document.getElementById("seed").onclick = seed;
+  const gc = document.getElementById("gc"); if (gc) gc.onclick = importClassroom;
   document.getElementById("check").onclick = checkAll;
   app.querySelectorAll("tr.click").forEach((tr) => (tr.onclick = () => (location.hash = `#/a/${a.id}/${tr.dataset.id}`)));
 }
@@ -115,6 +118,33 @@ async function seed() {
   if (error) return toast(error.message);
   for (const r of data) if (!state.subs.find((s) => s.id === r.id)) state.subs.push(r);
   render(); toast(`${data.length} essays turned in`);
+}
+
+async function importClassroom() {
+  try {
+    await GC.signIn(GOOGLE_CLIENT_ID);
+    const courses = await GC.listCourses();
+    if (!courses.length) return toast("No classes where you're the teacher");
+    const c = courses[pickIndex("Pick a class", courses.map((x) => `${x.name}${x.section ? " · " + x.section : ""}`))];
+    if (!c) return;
+    const work = await GC.listCourseWork(c.id);
+    if (!work.length) return toast("That class has no assignments");
+    const w = work[pickIndex("Pick an assignment", work.map((x) => x.title))];
+    if (!w) return;
+    toast("Reading turned-in Docs…");
+    const found = await GC.importSubmissions(c.id, w.id);
+    if (!found.length) return toast("No turned-in Google Docs on that assignment");
+    const rows = found.map((f) => ({ assignment_id: state.assignment.id, student_name: f.student_name, body: f.body, word_count: words(f.body) }));
+    const { data, error } = await db.from("submissions").insert(rows).select();
+    if (error) return toast(error.message);
+    for (const r of data) if (!state.subs.find((s) => s.id === r.id)) state.subs.push(r);
+    render(); toast(`Imported ${data.length} essays from Classroom`);
+  } catch (e) { toast(e.message); }
+}
+function pickIndex(title, options) {
+  const n = prompt(`${title}:\n` + options.map((o, i) => `${i + 1}. ${o}`).join("\n"), "1");
+  const i = Number(n) - 1;
+  return Number.isInteger(i) && i >= 0 && i < options.length ? i : -1;
 }
 
 async function checkOne(s) {
