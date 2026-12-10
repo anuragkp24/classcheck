@@ -121,30 +121,43 @@ async function seed() {
 }
 
 async function importClassroom() {
+  try { await GC.signIn(GOOGLE_CLIENT_ID); } catch (e) { return toast(e.message); }
+  const box = document.createElement("div");
+  box.className = "modal";
+  box.innerHTML = `<div class="sheet"><div class="row" style="justify-content:space-between"><h2 style="margin:0">Import from Google Classroom</h2><button data-x style="flex:0 0 auto">Close</button></div><div class="pick"><p><span class="spin"></span> Loading your classes…</p></div></div>`;
+  document.body.appendChild(box);
+  const pick = box.querySelector(".pick");
+  const close = () => box.remove();
+  box.querySelector("[data-x]").onclick = close;
+  box.onclick = (e) => { if (e.target === box) close(); };
+  const fail = (e) => (pick.innerHTML = `<p class="err">${esc(e.message)}</p>`);
   try {
-    await GC.signIn(GOOGLE_CLIENT_ID);
     const courses = await GC.listCourses();
-    if (!courses.length) return toast("No classes where you're the teacher");
-    const c = courses[pickIndex("Pick a class", courses.map((x) => `${x.name}${x.section ? " · " + x.section : ""}`))];
-    if (!c) return;
-    const work = await GC.listCourseWork(c.id);
-    if (!work.length) return toast("That class has no assignments");
-    const w = work[pickIndex("Pick an assignment", work.map((x) => x.title))];
-    if (!w) return;
-    toast("Reading turned-in Docs…");
-    const found = await GC.importSubmissions(c.id, w.id);
-    if (!found.length) return toast("No turned-in Google Docs on that assignment");
-    const rows = found.map((f) => ({ assignment_id: state.assignment.id, student_name: f.student_name, body: f.body, word_count: words(f.body) }));
-    const { data, error } = await db.from("submissions").insert(rows).select();
-    if (error) return toast(error.message);
-    for (const r of data) if (!state.subs.find((s) => s.id === r.id)) state.subs.push(r);
-    render(); toast(`Imported ${data.length} essays from Classroom`);
-  } catch (e) { toast(e.message); }
-}
-function pickIndex(title, options) {
-  const n = prompt(`${title}:\n` + options.map((o, i) => `${i + 1}. ${o}`).join("\n"), "1");
-  const i = Number(n) - 1;
-  return Number.isInteger(i) && i >= 0 && i < options.length ? i : -1;
+    if (!courses.length) return (pick.innerHTML = `<p class="muted">No classes where this account is the teacher.</p>`);
+    pick.innerHTML = `<p class="muted">Pick a class</p><div class="cards">${courses.map((c, i) => `<button class="pcard" data-c="${i}"><b>${esc(c.name)}</b><span class="muted">${esc(c.section || "")}</span></button>`).join("")}</div>`;
+    pick.querySelectorAll("[data-c]").forEach((b) => (b.onclick = async () => {
+      const c = courses[b.dataset.c];
+      pick.innerHTML = `<p><span class="spin"></span> Loading assignments in ${esc(c.name)}…</p>`;
+      try {
+        const work = await GC.listCourseWork(c.id);
+        if (!work.length) return (pick.innerHTML = `<p class="muted">${esc(c.name)} has no assignments.</p>`);
+        pick.innerHTML = `<p class="muted">${esc(c.name)} · pick an assignment</p><div class="cards">${work.map((w, i) => `<button class="pcard" data-w="${i}"><b>${esc(w.title)}</b><span class="muted">${w.dueDate ? `Due ${w.dueDate.month}/${w.dueDate.day}` : (w.workType || "").replace("_", " ").toLowerCase()}</span></button>`).join("")}</div>`;
+        pick.querySelectorAll("[data-w]").forEach((wb) => (wb.onclick = async () => {
+          const w = work[wb.dataset.w];
+          pick.innerHTML = `<p><span class="spin"></span> Reading turned-in Docs for ${esc(w.title)}…</p>`;
+          try {
+            const found = await GC.importSubmissions(c.id, w.id);
+            if (!found.length) return (pick.innerHTML = `<p class="muted">No turned-in Google Docs on "${esc(w.title)}" yet.</p>`);
+            const rows = found.map((f) => ({ assignment_id: state.assignment.id, student_name: f.student_name, body: f.body, word_count: words(f.body) }));
+            const { data, error } = await db.from("submissions").insert(rows).select();
+            if (error) throw error;
+            for (const r of data) if (!state.subs.find((s) => s.id === r.id)) state.subs.push(r);
+            close(); render(); toast(`Imported ${data.length} essays from ${c.name}`);
+          } catch (e) { fail(e); }
+        }));
+      } catch (e) { fail(e); }
+    }));
+  } catch (e) { fail(e); }
 }
 
 async function checkOne(s) {
