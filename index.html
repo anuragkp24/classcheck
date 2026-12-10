@@ -53,12 +53,16 @@
   @keyframes rise { from { opacity:0; transform:translateY(6px); } to { opacity:1; transform:none; } }
   tbody tr { transition:transform .3s; }
   @media (prefers-reduced-motion: reduce) { .banner, tr.pop td { animation:none; } }
+  .pw { font-size:11px; color:#3ecf8e; font-weight:700; align-self:center; margin-right:2px; }
+  .feat .pill b { color:var(--ink); font-variant-numeric:tabular-nums; }
+  .pill.tick { animation:tick .6s ease; } @keyframes tick { 0% { background:#d9f7e8; border-color:#3ecf8e; } 100% { background:#fff; } }
+  .hero { padding:34px 32px; }
   #toast { position:fixed; bottom:18px; left:50%; transform:translateX(-50%); background:var(--ink); color:#fff; padding:9px 14px; border-radius:8px; font-size:14px; display:none; }
 </style></head>
 <body>
   <header>
     <b>Class<span>Check</span></b>
-    <div class="feat"><span class="pill">Supabase Database</span><span class="pill">Edge Function → Pangram</span><span class="pill" id="rt">Realtime</span></div>
+    <div class="feat" title="Live counts for this session"><span class="pw">Powered by Supabase</span><span class="pill" id="u-db">Database <b>0</b> writes</span><span class="pill" id="u-fn">Edge Function <b>0</b> Pangram calls</span><span class="pill" id="u-rt">Realtime <b>0</b> updates</span></div>
     <span class="who">Teacher view · demo</span>
   </header>
   <main id="app"><p class="muted">Loading…</p></main>

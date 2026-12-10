@@ -12,6 +12,16 @@ const bucket = (s) => s.ai_share == null ? "none" : (s.prediction === "AI" || s.
 const label = { ai: "Likely AI", mix: "Mixed", hum: "Human", none: "Not checked" };
 function toast(m) { const t = document.getElementById("toast"); t.textContent = m; t.style.display = "block"; clearTimeout(toast.t); toast.t = setTimeout(() => (t.style.display = "none"), 2400); }
 
+// Live Supabase usage counters shown in the header.
+const usage = { db: 0, fn: 0, rt: 0 };
+function bump(k, n = 1) {
+  usage[k] += n;
+  const el = document.getElementById("u-" + k);
+  if (!el) return;
+  el.querySelector("b").textContent = usage[k];
+  el.classList.remove("tick"); void el.offsetWidth; el.classList.add("tick");
+}
+
 let state = { assignment: null, subs: [], selected: null, selWin: null, channel: null };
 
 // ---------- Routing ----------
@@ -23,31 +33,42 @@ async function route() {
 }
 window.addEventListener("hashchange", route);
 
-// ---------- Slice 1: create an assignment ----------
+// ---------- Home: start from Google Classroom ----------
 async function showHome() {
-  const { data: list, error } = await db.from("assignments").select("id,title,due_date,points,created_at").order("created_at", { ascending: false });
+  const { data: list, error } = await db.from("assignments").select("id,title,due_date,created_at").order("created_at", { ascending: false });
   if (error) return fatal(error);
   app.innerHTML = `
-    <h1>Assignments</h1><p class="muted">English 10 · Period 3</p>
-    <div class="card">
-      <h2>Create an assignment</h2>
-      <form id="create">
-        <label for="t">Title</label><input id="t" required placeholder="Describe a place that shaped you">
-        <label for="i">Instructions</label><textarea id="i" placeholder="300 to 500 words. Use specific details. Write it yourself; AI tools are not allowed for drafting."></textarea>
-        <div class="row"><div><label for="p">Points</label><input id="p" type="number" value="100" min="1"></div><div><label for="d">Due</label><input id="d" type="date"></div></div>
-        <div style="margin-top:14px"><button class="primary">Create and assign</button></div>
-      </form>
+    <div class="card hero">
+      <h1>Which assignment are you grading?</h1>
+      <p class="muted" style="font-size:16px;max-width:560px">Pick one from Google Classroom. ClassCheck pulls in the turned-in Docs, checks the whole class with Pangram, and shows you who to talk to first.</p>
+      <div style="margin-top:18px;display:flex;gap:14px;align-items:center;flex-wrap:wrap">
+        <button class="primary big" id="pickgc">Pick an assignment from Google Classroom</button>
+        <a href="#" id="sample">or try it with a sample class</a>
+      </div>
     </div>
-    <div class="card list"><h2>Your assignments</h2>
-      ${list.length ? list.map((a) => `<a class="item" href="#/a/${a.id}"><span>${esc(a.title)}</span><span class="muted">${a.due_date ? "Due " + esc(a.due_date) : ""}</span></a>`).join("") : `<p class="muted">None yet. Create one above.</p>`}
-    </div>`;
-  document.getElementById("create").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const row = { title: val("t"), instructions: val("i"), points: Number(val("p")) || 100, due_date: val("d") || null };
-    const { data, error } = await db.from("assignments").insert(row).select().single();
-    if (error) return toast(error.message);
-    location.hash = `#/a/${data.id}`;
+    ${list.length ? `<div class="card list"><h2>Recently graded</h2>${list.map((a) => `<a class="item" href="#/a/${a.id}"><span>${esc(a.title)}</span><span class="muted">${a.due_date ? "Due " + esc(a.due_date) : ""}</span></a>`).join("")}</div>` : ""}`;
+  document.getElementById("pickgc").onclick = () => openPicker(async (c, w, found) => {
+    const due = w.dueDate ? `${w.dueDate.year}-${String(w.dueDate.month).padStart(2, "0")}-${String(w.dueDate.day).padStart(2, "0")}` : null;
+    const { data: a, error } = await db.from("assignments").insert({ title: w.title, instructions: w.description || `${c.name}${c.section ? " · " + c.section : ""}`, points: w.maxPoints || 100, due_date: due }).select().single();
+    if (error) throw error;
+    bump("db");
+    if (found.length) {
+      const { data, error: e2 } = await db.from("submissions").insert(found.map((f) => ({ assignment_id: a.id, student_name: f.student_name, body: f.body, word_count: words(f.body) }))).select();
+      if (e2) throw e2;
+      bump("db", data.length);
+    }
+    location.hash = `#/a/${a.id}`;
+    toast(found.length ? `Imported ${found.length} essays from ${c.name}` : "No turned-in Docs yet. Use Simulate turn-ins to try it.");
   });
+  document.getElementById("sample").onclick = async (e) => {
+    e.preventDefault();
+    const { data: a, error } = await db.from("assignments").insert({ title: "Describe a place that shaped you", instructions: "Sample class · 300 to 500 words. Use specific details. AI tools are not allowed for drafting.", points: 100 }).select().single();
+    if (error) return toast(error.message);
+    bump("db");
+    state.assignment = a; state.subs = []; state.selected = null;
+    await seed();
+    location.hash = `#/a/${a.id}`;
+  };
 }
 const val = (id) => document.getElementById(id).value.trim();
 
@@ -63,10 +84,10 @@ async function showAssignment(id, subId) {
     .on("postgres_changes", { event: "*", schema: "public", table: "submissions", filter: `assignment_id=eq.${id}` }, (p) => {
       if (p.eventType === "DELETE") state.subs = state.subs.filter((s) => s.id !== p.old.id);
       else { const i = state.subs.findIndex((s) => s.id === p.new.id); i >= 0 ? (state.subs[i] = p.new) : state.subs.push(p.new); }
-      document.getElementById("rt").textContent = "Realtime ● live";
+      bump("rt");
       render();
     })
-    .subscribe((status) => { if (status === "SUBSCRIBED") document.getElementById("rt").textContent = "Realtime ● live"; });
+    .subscribe();
   render();
 }
 
@@ -126,11 +147,12 @@ async function seed() {
   const rows = SAMPLE_TURN_INS.map((s) => ({ assignment_id: state.assignment.id, student_name: s.student_name, body: s.body, word_count: words(s.body) }));
   const { data, error } = await db.from("submissions").insert(rows).select();
   if (error) return toast(error.message);
+  bump("db", data.length);
   for (const r of data) if (!state.subs.find((s) => s.id === r.id)) state.subs.push(r);
   render(); toast(`${data.length} essays turned in`);
 }
 
-async function importClassroom() {
+async function openPicker(onPick) {
   try { await GC.signIn(GOOGLE_CLIENT_ID); } catch (e) { return toast(e.message); }
   const box = document.createElement("div");
   box.className = "modal";
@@ -159,12 +181,8 @@ async function importClassroom() {
           pick.innerHTML = `<p><span class="spin"></span> Reading turned-in Docs for ${esc(w.title)}…</p>`;
           try {
             const found = await GC.importSubmissions(c.id, w.id);
-            if (!found.length) return (pick.innerHTML = `<p class="muted">No turned-in Google Docs on "${esc(w.title)}" yet.</p>`);
-            const rows = found.map((f) => ({ assignment_id: state.assignment.id, student_name: f.student_name, body: f.body, word_count: words(f.body) }));
-            const { data, error } = await db.from("submissions").insert(rows).select();
-            if (error) throw error;
-            for (const r of data) if (!state.subs.find((s) => s.id === r.id)) state.subs.push(r);
-            close(); render(); toast(`Imported ${data.length} essays from ${c.name}`);
+            await onPick(c, w, found);
+            close();
           } catch (e) { fail(e); }
         }));
       } catch (e) { fail(e); }
@@ -172,9 +190,22 @@ async function importClassroom() {
   } catch (e) { fail(e); }
 }
 
+async function importClassroom() {
+  return openPicker(async (c, w, found) => {
+    if (!found.length) throw new Error(`No turned-in Google Docs on "${w.title}" yet.`);
+    const { data, error } = await db.from("submissions").insert(found.map((f) => ({ assignment_id: state.assignment.id, student_name: f.student_name, body: f.body, word_count: words(f.body) }))).select();
+    if (error) throw error;
+    bump("db", data.length);
+    for (const r of data) if (!state.subs.find((s) => s.id === r.id)) state.subs.push(r);
+    render(); toast(`Imported ${data.length} essays from ${c.name}`);
+  });
+}
+
 async function checkOne(s) {
   s.status = "checking"; render();
+  bump("fn");
   const { data, error } = await db.functions.invoke("check-ai", { body: { submission_id: s.id } });
+  if (!error && !data?.error) bump("db");
   if (error || data?.error) {
     let msg = data?.error || error.message;
     try { msg = (await error.context.json()).error || msg; } catch {}
@@ -248,7 +279,7 @@ function renderGrade() {
     if (ret) Object.assign(patch, { status: "returned", returned_at: new Date().toISOString() });
     const { data, error } = await db.from("submissions").update(patch).eq("id", s.id).select().single();
     if (error) return toast(error.message);
-    Object.assign(s, data); toast(ret ? "Returned to student" : "Saved");
+    bump("db"); Object.assign(s, data); toast(ret ? "Returned to student" : "Saved");
     if (ret) location.hash = `#/a/${a.id}`; else renderGrade();
   };
   document.getElementById("save").onclick = () => save(false);
