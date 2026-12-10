@@ -70,6 +70,15 @@ async function showAssignment(id, subId) {
   render();
 }
 
+function banner(subs) {
+  if (!subs.length || subs.some((s) => s.ai_share == null)) return "";
+  const flagged = subs.filter((s) => bucket(s) === "ai" || bucket(s) === "mix").sort((a, b) => b.ai_share - a.ai_share);
+  if (!flagged.length) return `<div class="banner ok"><div class="big-n">0</div><div><b>No essays look AI-written.</b><div class="muted">All ${subs.length} read as human. Grade as usual.</div></div></div>`;
+  return `<div class="banner alert"><div class="big-n">${flagged.length}<span style="font-size:20px;color:var(--muted)">/${subs.length}</span></div>
+    <div><b>${flagged.length === 1 ? "1 essay shows" : flagged.length + " essays show"} signs of AI. Talk to these students first:</b>
+    <div class="who">${flagged.map((s) => `<a href="#/a/${state.assignment.id}/${s.id}">${esc(s.student_name)} · ${pct(s.ai_share)}</a>`).join("")}</div></div></div>`;
+}
+
 function render() { state.selected ? renderGrade() : renderList(); }
 
 function renderList() {
@@ -84,19 +93,20 @@ function renderList() {
     <h1>${esc(a.title)}</h1>
     <p class="muted">${a.points} points${a.due_date ? " · Due " + esc(a.due_date) : ""}</p>
     ${a.instructions ? `<div class="card">${esc(a.instructions)}</div>` : ""}
+    ${banner(subs)}
     <div class="card">
       <div class="row" style="justify-content:space-between">
         <h2 style="margin:0">Student work · ${subs.length} turned in</h2>
         <div style="flex:0 0 auto; display:flex; gap:8px">
           ${GOOGLE_CLIENT_ID ? '<button id="gc">Import from Google Classroom</button>' : ""}
           <button id="seed">Simulate turn-ins</button>
-          <button class="primary" id="check" ${!unchecked || checking ? "disabled" : ""}>${checking ? '<span class="spin"></span> Checking…' : `Check ${unchecked} with Pangram`}</button>
+          <button class="primary ${unchecked && !checking ? "big" : ""}" id="check" ${!unchecked || checking ? "disabled" : ""}>${checking ? '<span class="spin"></span> Checking…' : (unchecked ? `Check ${unchecked} with Pangram` : "All checked")}</button>
         </div>
       </div>
       ${subs.length ? `<div class="bar"><i class="" style="width:${n("ai") / total * 100}%;background:#e2574c"></i><i style="width:${n("mix") / total * 100}%;background:#f0a43a"></i><i style="width:${n("hum") / total * 100}%;background:#3bab7c"></i></div>
       <p class="muted">${n("ai")} likely AI · ${n("mix")} mixed · ${n("hum")} human · ${n("none")} not checked</p>` : ""}
       <table><thead><tr><th>Student</th><th>Words</th><th>AI check</th><th class="num">AI share</th><th>Grade</th><th></th></tr></thead><tbody>
-      ${subs.map((s) => `<tr class="click" data-id="${s.id}">
+      ${subs.map((s) => `<tr class="click ${state.justDone?.has(s.id) ? "pop" : ""}" data-id="${s.id}">
           <td><b>${esc(s.student_name)}</b>${s.flagged_for_talk ? ' <span class="tag t-ai">Talk to student</span>' : ""}</td>
           <td>${s.word_count}</td>
           <td>${s.status === "checking" ? '<span class="spin"></span> Checking' : s.status === "check_failed" ? `<span class="err">${esc(s.check_error || "Failed")}</span>` : `<span class="tag t-${bucket(s)}">${label[bucket(s)]}</span>`}</td>
@@ -170,6 +180,8 @@ async function checkOne(s) {
     try { msg = (await error.context.json()).error || msg; } catch {}
     s.status = "check_failed"; s.check_error = msg;
   } else Object.assign(s, data.submission);
+  (state.justDone ||= new Set()).add(s.id);
+  setTimeout(() => state.justDone.delete(s.id), 1300);
   render();
 }
 
