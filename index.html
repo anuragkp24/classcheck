@@ -57,13 +57,14 @@
   .feat .pill b { color:var(--ink); font-variant-numeric:tabular-nums; }
   .pill.tick { animation:tick .6s ease; } @keyframes tick { 0% { background:#d9f7e8; border-color:#3ecf8e; } 100% { background:#fff; } }
   .hero { padding:34px 32px; }
+  #user { display:flex; align-items:center; gap:10px; } #user img { width:28px; height:28px; border-radius:50%; } #user button { padding:6px 10px; font-size:13px; }
   #toast { position:fixed; bottom:18px; left:50%; transform:translateX(-50%); background:var(--ink); color:#fff; padding:9px 14px; border-radius:8px; font-size:14px; display:none; }
 </style></head>
 <body>
   <header>
     <b>Class<span>Check</span></b>
-    <div class="feat" title="Live counts for this session"><span class="pw">Powered by Supabase</span><span class="pill" id="u-db">Database <b>0</b> writes</span><span class="pill" id="u-fn">Edge Function <b>0</b> Pangram calls</span><span class="pill" id="u-rt">Realtime <b>0</b> updates</span></div>
-    <span class="who">Teacher view · demo</span>
+    <div class="feat" title="Live counts for this session"><span class="pw">Powered by Supabase</span><span class="pill" id="u-db">Database <b>0</b> writes</span><span class="pill" id="u-fn">Edge Function <b>0</b> Pangram calls</span><span class="pill" id="u-rt">Realtime <b>0</b> updates</span><span class="pill" id="u-auth">Auth <b>○</b> guest</span></div>
+    <span class="who" id="user"></span>
   </header>
   <main id="app"><p class="muted">Loading…</p></main>
   <div id="toast"></div>

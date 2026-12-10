@@ -7,6 +7,8 @@ const SCOPES = [
   "https://www.googleapis.com/auth/drive.readonly",
 ].join(" ");
 let token = null;
+export const setToken = (t) => (token = t);
+export const hasToken = () => !!token;
 
 function loadGis() {
   if (window.google?.accounts?.oauth2) return Promise.resolve();

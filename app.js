@@ -22,6 +22,28 @@ function bump(k, n = 1) {
   el.classList.remove("tick"); void el.offsetWidth; el.classList.add("tick");
 }
 
+// ---------- Supabase Auth: teacher signs in with Google ----------
+const GOOGLE_SCOPES = "https://www.googleapis.com/auth/classroom.courses.readonly https://www.googleapis.com/auth/classroom.coursework.students.readonly https://www.googleapis.com/auth/classroom.rosters.readonly https://www.googleapis.com/auth/drive.readonly";
+let session = null;
+async function signInWithGoogle() {
+  const { error } = await db.auth.signInWithOAuth({
+    provider: "google",
+    options: { redirectTo: location.origin + location.pathname, scopes: GOOGLE_SCOPES, queryParams: { access_type: "offline", prompt: "consent" } },
+  });
+  if (error) toast(error.message);
+}
+function renderUser() {
+  const box = document.getElementById("user"), badge = document.getElementById("u-auth");
+  const u = session?.user, meta = u?.user_metadata || {};
+  if (badge) badge.innerHTML = u ? "Auth <b>●</b> signed in" : "Auth <b>○</b> guest";
+  if (!box) return;
+  box.innerHTML = u
+    ? `${meta.avatar_url ? `<img src="${esc(meta.avatar_url)}" alt="" referrerpolicy="no-referrer">` : ""}<span>${esc(meta.full_name || u.email)}</span><button id="signout">Sign out</button>`
+    : `<button id="signin">Sign in with Google</button>`;
+  const so = document.getElementById("signout"); if (so) so.onclick = async () => { await db.auth.signOut(); GC.setToken(null); location.hash = "#/"; route(); };
+  const si = document.getElementById("signin"); if (si) si.onclick = signInWithGoogle;
+}
+
 let state = { assignment: null, subs: [], selected: null, selWin: null, channel: null };
 
 // ---------- Routing ----------
@@ -35,6 +57,16 @@ window.addEventListener("hashchange", route);
 
 // ---------- Home: start from Google Classroom ----------
 async function showHome() {
+  if (!session && sessionStorage.getItem("guest") !== "1") {
+    app.innerHTML = `<div class="card hero" style="text-align:center;padding:56px 32px">
+      <h1>Grade the stack. Know who to talk to.</h1>
+      <p class="muted" style="font-size:16px;max-width:560px;margin:10px auto 0">Sign in with your school Google account. ClassCheck pulls in your Classroom assignments, checks every essay with Pangram, and shows you who to talk to first.</p>
+      <div style="margin-top:22px"><button class="primary big" id="landing-signin">Sign in with Google</button></div>
+      <p style="margin-top:14px"><a href="#" id="guest">Continue without signing in</a></p></div>`;
+    document.getElementById("landing-signin").onclick = signInWithGoogle;
+    document.getElementById("guest").onclick = (e) => { e.preventDefault(); sessionStorage.setItem("guest", "1"); showHome(); };
+    return;
+  }
   const { data: list, error } = await db.from("assignments").select("id,title,due_date,created_at").order("created_at", { ascending: false });
   if (error) return fatal(error);
   app.innerHTML = `
@@ -153,7 +185,8 @@ async function seed() {
 }
 
 async function openPicker(onPick) {
-  try { await GC.signIn(GOOGLE_CLIENT_ID); } catch (e) { return toast(e.message); }
+  if (session?.provider_token) GC.setToken(session.provider_token);
+  if (!GC.hasToken()) { try { await GC.signIn(GOOGLE_CLIENT_ID); } catch (e) { return toast(e.message); } }
   const box = document.createElement("div");
   box.className = "modal";
   box.innerHTML = `<div class="sheet"><div class="row" style="justify-content:space-between"><h2 style="margin:0">Import from Google Classroom</h2><button data-x style="flex:0 0 auto">Close</button></div><div class="pick"><p><span class="spin"></span> Loading your classes…</p></div></div>`;
@@ -292,4 +325,13 @@ function fatal(err) {
     <p>${notSetUp ? "Put your project URL and anon key in <code>config.js</code>, and run the SQL in <code>supabase/migrations</code>." : esc(err.message)}</p></div>`;
 }
 
-route();
+(async () => {
+  const { data } = await db.auth.getSession();
+  session = data.session;
+  renderUser();
+  db.auth.onAuthStateChange((event, s) => {
+    const was = !!session; session = s; renderUser();
+    if (event === "SIGNED_IN" && !was) { if (s?.provider_token) GC.setToken(s.provider_token); route(); }
+  });
+  route();
+})();
