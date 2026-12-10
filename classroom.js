@@ -24,7 +24,7 @@ export async function signIn(clientId) {
       client_id: clientId, scope: SCOPES,
       callback: (r) => (r.error ? rej(new Error(r.error)) : ((token = r.access_token), res())),
     });
-    client.requestAccessToken();
+    client.requestAccessToken({ prompt: "select_account" });
   });
 }
 
